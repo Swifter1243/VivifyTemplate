@@ -12,7 +12,6 @@ namespace VivifyTemplate.Exporter.Editor.Sockets
         private const int Port = 5162;
 
         private static Socket _serverSocket;
-        private static ManualResetEvent _accepting = new ManualResetEvent(false);
         private static Action<Socket> _onInitialize;
         private static Action<Packet, Socket> _onPacketReceived;
 
@@ -22,6 +21,7 @@ namespace VivifyTemplate.Exporter.Editor.Sockets
         {
             _onInitialize = onInitialize;
             _onPacketReceived = onPacketReceived;
+            Enabled = true;
             
             IPEndPoint localEndPoint = new IPEndPoint(IPAddress.Any, Port);
 
@@ -35,27 +35,12 @@ namespace VivifyTemplate.Exporter.Editor.Sockets
 
             _serverSocket.Bind(localEndPoint);
             _serverSocket.Listen(100);
-            Task.Run(() =>
-            {
-                while (Enabled)
-                {
-                    // Set the event to nonsignaled state.  
-                    _accepting.Reset();
 
-                    // Start an asynchronous socket to listen for connections.
-                    _serverSocket.BeginAccept(AcceptCallback, _serverSocket);
-
-                    // Wait until a connection is made before continuing.  
-                    _accepting.WaitOne();
-                }
-            }).ConfigureAwait(false);
+            _serverSocket.BeginAccept(AcceptCallback, _serverSocket);
         }
 
         private static void AcceptCallback(IAsyncResult ar)
         {
-            // Signal the main thread to continue.  
-            _accepting.Set();
-
             try
             {
                 Socket listener = (Socket)ar.AsyncState;
@@ -66,20 +51,21 @@ namespace VivifyTemplate.Exporter.Editor.Sockets
                 {
                     while (Enabled)
                     {
-                        while (true)
+                        if (handler.Connected)
                         {
-                            if (handler.Connected)
+                            Packet response = Packet.ReceivePacket(handler);
+                            if (response != null)
                             {
-                                Packet response = Packet.ReceivePacket(handler);
-                                if (response != null)
-                                {
-                                    _onPacketReceived?.Invoke(response, handler);
-                                }
+                                _onPacketReceived?.Invoke(response, handler);
                             }
-
-                            Thread.Sleep(10);
                         }
+
+                        Thread.Sleep(10);
                     }
+
+                    _serverSocket.Close();
+                    _serverSocket.Dispose();
+                    _serverSocket = null;
                 }).Start();
             }
             catch (Exception e)
